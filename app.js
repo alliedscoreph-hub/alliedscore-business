@@ -30,7 +30,43 @@ group(right,'Assigned Agent & Affiliate',[['agent','Assigned agent (label)',extr
 group(f,'Additional Information (client-visible)',[['additional','Additional information',extra.additional,'textarea']]);if(isStaff){const save=el('button','Save account details',f);f.onsubmit=safe(async()=>{save.disabled=true;try{const v=Object.fromEntries(new FormData(f));const core={};for(const k of ['name','email','phone','address','service','status']){core[k]=v[k];delete v[k];}await run(db.from('clients').update({...core,profile_details:{...extra,...v}}).eq('id',c.id));await refresh();msg('Account details saved');}finally{save.disabled=false;}});}
 let p2=account;el('h3','Client-submitted onboarding',p2);
 p=account;if(c.user_id===session.user.id){form(p,[{name:'name',label:'Full legal name',required:true,value:intake?.name||c.name},{name:'phone',label:'Phone',value:intake?.phone},{name:'address',label:'Current address',type:'textarea',required:true,value:intake?.address},{name:'service',label:'Service',options:services,value:intake?.service}],'Save onboarding',async v=>{await run(db.from('intake').upsert({...v,client_id:c.id}));msg('Onboarding saved');await detail();});}else if(intake){for(const k of ['name','phone','address','service'])el('p',`${k}: ${intake[k]||''}`,p);}else el('p','Awaiting client intake.',p);
-p=panels.Documents;el('h3','Private documents',p);form(p,[{name:'kind',label:'Document type',options:['ID','Proof of address','Credit report','Signed agreement']},{name:'file',label:'PDF, JPG or PNG (10 MB max)',type:'file',required:true}],'Upload',async v=>{const f=v.file;if(!f.size||f.size>10485760||!['application/pdf','image/jpeg','image/png'].includes(f.type))throw Error('Invalid file type or size');const path=c.id+'/'+crypto.randomUUID();await run(db.storage.from('client-private').upload(path,f,{contentType:f.type,upsert:false}));await run(db.from('documents').insert({client_id:c.id,kind:v.kind,path}));await detail();});for(const doc of await run(db.from('documents').select('*').eq('client_id',c.id))){const l=el('div',doc.kind+' • '+doc.created_at.slice(0,10)+' ',p,'line');const b=el('button','Open private file',l);b.onclick=safe(async()=>{const r=await run(db.storage.from('client-private').createSignedUrl(doc.path,60));const a=el('a','Open file (expires in 60 seconds)',l);a.href=r.signedUrl;a.target='_blank';a.rel='noopener noreferrer';});}
+p=panels.Documents;
+el('h3','Private documents',p);
+const docStatus=el('p','',p);docStatus.setAttribute('role','status');docStatus.setAttribute('aria-live','polite');
+const docList=el('div',undefined,p);
+function docMessage(t,error=false){docStatus.textContent=t;docStatus.style.color=error?'#b42318':'#176b45';}
+async function listDocuments(){
+ const docs=await run(db.from('documents').select('*').eq('client_id',c.id).order('created_at',{ascending:false}));
+ docList.replaceChildren();el('h4',`Uploaded documents (${docs.length})`,docList);
+ if(!docs.length)el('p','No documents uploaded yet.',docList);
+ for(const doc of docs){
+  const row=el('div',undefined,docList,'line');
+  const name=doc.original_name||doc.kind;
+  el('strong',name,row);el('p',`${doc.kind} • ${doc.created_at?.slice(0,10)||'Date unavailable'} • Upload recorded`,row);
+  for(const action of ['View','Download']){
+   const b=el('button',action,row);b.type='button';b.onclick=async()=>{b.disabled=true;try{
+    if(action==='View'){
+     const r=await run(db.storage.from('client-private').createSignedUrl(doc.path,60));
+     const a=el('a','Open private preview (60 seconds)',row);a.href=r.signedUrl;a.target='_blank';a.rel='noopener noreferrer';docMessage('Preview link ready. Click Open private preview.');
+    }else{
+     const blob=await run(db.storage.from('client-private').download(doc.path));
+     const ext=({'application/pdf':'.pdf','image/jpeg':'.jpg','image/png':'.png'})[blob.type]||'';
+     const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=doc.original_name||doc.kind+ext;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);docMessage('Download requested. Check your browser downloads.');
+    }
+   }catch(e){docMessage(action+' failed: '+e.message,true);}finally{b.disabled=false;}};
+  }
+ }
+}
+const uploadForm=form(p,[{name:'kind',label:'Document type',options:['ID','Proof of address','Credit report','Signed agreement']},{name:'file',label:'PDF, JPG or PNG (10 MB max)',type:'file',required:true}],'Upload document',async(v,fm)=>{
+ let stored=false,recorded=false;try{
+  const f=v.file;if(!f.size||f.size>10485760||!['application/pdf','image/jpeg','image/png'].includes(f.type))throw Error('Invalid file type or size');
+  docMessage('Uploading document…');const path=c.id+'/'+crypto.randomUUID();
+  await run(db.storage.from('client-private').upload(path,f,{contentType:f.type,upsert:false}));stored=true;
+  await run(db.from('documents').insert({client_id:c.id,kind:v.kind,path,original_name:f.name}));recorded=true;fm.reset();
+  await listDocuments();docMessage('Document uploaded successfully: '+f.name);
+ }catch(e){docMessage(recorded?'Upload saved, but list refresh failed: '+e.message:stored?'File stored, but document record failed. Ask your administrator to reconcile it before retrying: '+e.message:'Upload failed: '+e.message,true);}
+});p.insertBefore(uploadForm,docList);
+try{await listDocuments();}catch(e){docMessage('Unable to load documents: '+e.message,true);}
 el('h3','Credit monitoring',p);el('p','IdentityIQ integration not connected. Upload an authorized credit report above. Never enter monitoring passwords here.',p);
 p=panels.Agreement;el('h3','Client agreement',p);const agreements=await run(db.from('agreement_versions').select('*').eq('company_id',c.company_id).eq('active',true));const signatures=await run(db.from('signatures').select('*').eq('client_id',c.id));if(!agreements.length)el('p','No approved agreement published. Signing disabled.',p);for(const a of agreements){el('h4','Agreement '+a.version,p);el('pre',a.body,p);const sig=signatures.find(s=>s.agreement_id===a.id);if(sig)el('p',`Signed by ${sig.signer} on ${sig.signed_at}`,p);else if(c.user_id===session.user.id){const f=form(p,[{name:'signer',label:'Type full legal name',required:true}],'Sign agreement',async v=>{if(!f.elements.consent.checked)throw Error('Consent required');await run(db.rpc('sign_agreement',{cid:c.id,aid:a.id,signer_name:v.signer}));await detail();});const l=el('label',undefined,f);const cb=el('input',undefined,l);cb.type='checkbox';cb.name='consent';cb.required=true;l.append(' I reviewed this agreement and intend to sign electronically.');}}
 p=panels.Disputes;el('h3','Disputes',p);if(isStaff)form(p,[{name:'bureau',label:'Bureau',options:['Experian','Equifax','TransUnion','Tenant screening','Other']},{name:'account',label:'Account label (masked only)',required:true},{name:'reason',label:'Factual reason',required:true},{name:'status',label:'Status',options:['Review','Submitted','Response received','Resolved']}],'Add dispute',async v=>{await run(db.from('disputes').insert({...v,client_id:c.id}));await detail();});for(const d of await run(db.from('disputes').select('*').eq('client_id',c.id))){const l=el('div',`${d.bureau} • ${d.account} • ${d.reason} • ${d.status}`,p,'line');if(isStaff)form(l,[{name:'status',label:'Update status',options:['Review','Submitted','Response received','Resolved'],value:d.status}],'Save',async v=>{await run(db.from('disputes').update(v).eq('id',d.id));await detail();});}p=panels['CRP Tracker'];const n=days(c);el('h3',n===null?'CRP start date not set':n<0?`${-n} days overdue`:`${n} days remaining`,p,n!==null&&n<0?'overdue':'ok');if(isStaff){form(p,[{name:'last_crp',label:'Last CRP date',type:'date',value:c.last_crp},{name:'crp_link',label:'CRP link (client-visible)',value:c.crp_link},{name:'notes',label:'Progress notes (client-visible)',type:'textarea',value:c.notes},{name:'status',label:'Case status',options:['Pending review','Active','On hold','Completed'],value:c.status}],'Save case',async v=>{v.last_crp=v.last_crp||null;await run(db.from('clients').update(v).eq('id',c.id));await refresh();});const b=el('button','Complete CRP / restart 30 days',p);b.onclick=safe(async()=>{if(!confirm('Record completed CRP today?'))return;b.disabled=true;try{await run(db.rpc('complete_crp',{cid:c.id}));await refresh();}finally{b.disabled=false;}});}else{el('p',c.notes||'No progress notes yet.',p);if(c.crp_link){try{const u=new URL(c.crp_link);if(u.protocol==='https:'){const a=el('a','View CRP',p);a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';}}catch{}}}
