@@ -26,4 +26,19 @@ if (
     cfg.key.length > 20 &&
     window.supabase &&
     typeof window.supabase.createClient === 'function'
-) {db=window.supabase.createClient(cfg.url,cfg.key);$('login').onsubmit=safe(async()=>{const v=Object.fromEntries(new FormData($('login')));await run(db.auth.signInWithPassword(v));$('login').reset();await refresh();msg('Signed in');});$('logout').onclick=safe(async()=>{await run(db.auth.signOut());$('detail').replaceChildren();$('dashboard').replaceChildren();$('clientSelect').replaceChildren();selected=null;clients=[];staff=[];await refresh();msg('Signed out');});$('clientSelect').onchange=safe(async()=>{selected=$('clientSelect').value;await detail();});$('addClient').onsubmit=safe(async()=>{await run(db.from('clients').insert(Object.fromEntries(new FormData($('addClient')))));$('addClient').reset();await refresh();msg('Client created. Link their invited Auth account in Supabase.');});safe(refresh)();}else{$('login').hidden=true;msg('Portal setup required. Configure Supabase before accepting client information.');}
+) {db=window.supabase.createClient(cfg.url,cfg.key);$('login').onsubmit=safe(async()=>{const v=Object.fromEntries(new FormData($('login')));await run(db.auth.signInWithPassword(v));$('login').reset();await refresh();msg('Signed in');});$('logout').onclick=safe(async()=>{await run(db.auth.signOut());$('detail').replaceChildren();$('dashboard').replaceChildren();$('clientSelect').replaceChildren();selected=null;clients=[];staff=[];await refresh();msg('Signed out');});$('clientSelect').onchange=safe(async()=>{selected=$('clientSelect').value;await detail();});$('addClient').onsubmit=safe(async()=>{await run(db.from('clients').insert(Object.fromEntries(new FormData($('addClient')))));$('addClient').reset();await refresh();msg('Client created. Link their invited Auth account in Supabase.');});safe(refresh)();} else {
+    $('login').hidden = true;
+
+    if (!cfg) {
+        msg('Error: config.js was not loaded.');
+    } else if (!cfg.url || !cfg.url.startsWith('https://')) {
+        msg('Error: Invalid Supabase Project URL.');
+    } else if (!cfg.key || cfg.key.length <= 20) {
+        msg('Error: Invalid Supabase Publishable Key.');
+    } else if (!window.supabase ||
+        typeof window.supabase.createClient !== 'function') {
+        msg('Error: Supabase JavaScript library failed to load.');
+    } else {
+        msg('Error: Supabase configuration is incomplete.');
+    }
+}
